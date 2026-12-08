@@ -277,11 +277,10 @@ progress{width:100%;height:8px;accent-color:var(--em-500)}
    KONFIGURASI SUMBER DATA  (ubah di sini untuk memperbarui data)
    ===================================================================== */
 const CFG = {
-  API: 'https://api.quran.com/api/v4',   // Quran.com API v4
-  TR_ID: 33,                             // terjemahan Indonesia (Kemenag RI) di Quran.com
-  LT_ID: 57,                             // transliterasi latin di Quran.com
+  API: 'https://api.quran.com/api/v4',   // dipakai untuk informasi surat dan tafsir
+  QURAN_JSON: 'https://raw.githubusercontent.com/rioastamal/quran-json/master/surah',
   AUDIO: 'https://everyayah.com/data',   // audio per ayat: {folder}/{SSS}{AAA}.mp3
-  VERSION: 3                             // naikkan angka ini untuk memaksa unduh ulang cache
+  VERSION: 4                             // versi cache baru: teks ayat dari Qur'an JSON
 };
 const RECITERS = [
   ['Alafasy_128kbps','Mishary Rashid Alafasy'],
@@ -497,19 +496,31 @@ function peek(id){
 }
 async function getSurah(id,force){
   if(!force){const p=peek(id);if(p)return p;}
-  const verses=[]; let page=1;
-  while(page){
-    const j=await jget(`${CFG.API}/verses/by_chapter/${id}?language=id&words=false&translations=${CFG.TR_ID},${CFG.LT_ID}&fields=text_uthmani,text_uthmani_tajweed&per_page=50&page=${page}`);
-    (j.verses||[]).forEach(v=>{
-      const tr=v.translations||[]; const idn=tr.find(t=>t.resource_id===CFG.TR_ID); const lat=tr.find(t=>t.resource_id===CFG.LT_ID);
-      verses.push({n:v.verse_number,ar:v.text_uthmani||'',tj:v.text_uthmani_tajweed?parseTj(v.text_uthmani_tajweed):'',id:idn?plain(idn.text):'',lt:lat?plain(lat.text):''});
-    });
-    page=j.pagination&&j.pagination.next_page?j.pagination.next_page:null;
-  }
-  verses.sort((a,b)=>a.n-b.n);
-  const m=BY[id]; const o={v:CFG.VERSION,id,verses,ok:!m||verses.length===m.v,t:Date.now()};
-  if(!verses.length)throw new Error('Data kosong');
-  mem[id]=o; if(o.ok)Store.set('mq:s:'+id,o);
+
+  // Teks Arab dan terjemahan diambil dari berkas JSON per-surah.
+  // Bentuk data: { "67": { text: {"1":"..."}, translations: {id:{text:{"1":"..."}}} } }
+  const j=await jget(`${CFG.QURAN_JSON}/${id}.json`);
+  const root=j[String(id)]||j[id]||Object.values(j)[0];
+  if(!root||!root.text)throw new Error('Struktur Qur\'an JSON tidak dikenali');
+
+  const arab=root.text||{};
+  const indonesia=(root.translations&&root.translations.id&&root.translations.id.text)||{};
+  const numbers=Object.keys(arab).map(Number).filter(Number.isFinite).sort((a,b)=>a-b);
+  const verses=numbers.map(n=>({
+    n,
+    ar:String(arab[String(n)]||'').trim(),
+    tj:'',
+    id:String(indonesia[String(n)]||'').trim(),
+    lt:''
+  }));
+
+  const m=BY[id];
+  const sequential=verses.every((v,i)=>v.n===i+1);
+  const complete=!!m&&verses.length===m.v&&sequential&&verses.every(v=>v.ar&&v.id);
+  const o={v:CFG.VERSION,id,verses,ok:complete,t:Date.now(),source:'rioastamal/quran-json'};
+  if(!verses.length)throw new Error('Data ayat kosong');
+  mem[id]=o;
+  if(complete)Store.set('mq:s:'+id,o);
   return o;
 }
 async function getBsm(){
@@ -657,7 +668,7 @@ async function pageHome(){
     <div>
       <div class="ar-t" lang="ar">مِشْكَاةُ الْقُرْآنِ</div>
       <h1>Mishkatul Qur'an</h1>
-      <p>Sahabat membaca, memahami, dan mempelajari Al-Qur'an. Juz 29 dan Juz 30, 48 surat lengkap dengan terjemahan Kemenag, tajwid berwarna, dan murottal.</p>
+      <p>Sahabat membaca, memahami, dan mempelajari Al-Qur'an. Juz 29 dan Juz 30, 48 surat lengkap dengan teks Arab dan terjemahan Indonesia dari Qur'an JSON, serta murottal.</p>
       <div class="row">
         <a class="btn gold" href="#/baca/${last?last.s+'/'+last.a:'78'}">${icon('book')}${last?'Lanjutkan membaca':'Mulai membaca'}</a>
         <a class="btn ghost" href="#/audio">${icon('phones')}Dengar murottal</a>
